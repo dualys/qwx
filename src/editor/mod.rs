@@ -785,49 +785,7 @@ impl QwxPanel for Qwx {
             ed.saved_hash = node.saved_hash;
             ed.is_dirty = node.is_dirty;
 
-            let theme_keys = vec![
-                "keyword",
-                "keyword.function",
-                "keyword.return",
-                "keyword.operator",
-                "keyword.control",
-                "function",
-                "function.macro",
-                "function.method",
-                "method",
-                "string",
-                "string_literal",
-                "character",
-                "string.escape",
-                "number",
-                "integer",
-                "float",
-                "boolean",
-                "comment",
-                "line_comment",
-                "block_comment",
-                "type",
-                "primitive_type",
-                "type.builtin",
-                "type.deprecated",
-                "operator",
-                "punctuation.bracket",
-                "punctuation.delimiter",
-                "variable",
-                "variable.parameter",
-                "variable.builtin",
-                "property",
-                "attribute",
-                "label",
-                "constant",
-                "constant.builtin",
-                "constant.character.escape",
-                "namespace",
-                "keyword.directive",
-                "constant.language",
-                "punctuation.special",
-            ];
-            if let Some(config) = detect_language(&node.ext, &node.name, &theme_keys) {
+            if let Some(config) = detect_language(&node.ext, &node.name, theme::THEME_KEYS) {
                 ed.query = Query::new(&config.ts_config.language, config.query_string).ok();
                 let _ = ed.parser.set_language(&config.ts_config.language);
                 ed.lang_config = Some(config);
@@ -4249,6 +4207,15 @@ fn detect_language(
     filename: &str,
     theme_keys: &[&'static str],
 ) -> Option<LangConfig> {
+    #[cfg(feature = "tree-sitter-make")]
+    if filename.starts_with("Makefile") {
+        return create_config(
+            "make",
+            Language::from(tree_sitter_make::LANGUAGE),
+            tree_sitter_make::HIGHLIGHTS_QUERY,
+            theme_keys,
+        );
+    }
     match extension {
         #[cfg(feature = "tree-sitter-ada")]
         "ada" | "adb" => create_config(
@@ -4339,6 +4306,13 @@ fn detect_language(
             "c",
             Language::from(tree_sitter_c::LANGUAGE),
             tree_sitter_c::HIGHLIGHT_QUERY,
+            theme_keys,
+        ),
+        #[cfg(feature = "tree-sitter-toml-ng")]
+        "toml" => create_config(
+            "toml",
+            Language::from(tree_sitter_toml_ng::LANGUAGE),
+            "",
             theme_keys,
         ),
         #[cfg(feature = "tree-sitter-c-sharp")]
@@ -4605,13 +4579,6 @@ fn detect_language(
             "sql",
             Language::from(tree_sitter_sequel::LANGUAGE),
             tree_sitter_sequel::HIGHLIGHTS_QUERY,
-            theme_keys,
-        ),
-        #[cfg(feature = "tree-sitter-toml-ng")]
-        "toml" => create_config(
-            "toml",
-            Language::from(tree_sitter_toml_ng::LANGUAGE),
-            include_str!("queries/toml.scm"),
             theme_keys,
         ),
         #[cfg(feature = "tree-sitter-xml")]
@@ -5471,7 +5438,7 @@ mod tests {
         feature = "tree-sitter-javascript",
         feature = "tree-sitter-typescript",
         feature = "tree-sitter-sequel",
-        feature = "tree-sitter-toml-ng"
+        feature = "tree-sitter-toml-ng",
     ))]
     #[test]
     fn rails_and_system_files_get_syntax_highlighting() {
