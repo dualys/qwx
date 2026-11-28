@@ -44,7 +44,7 @@ use tree_sitter::{InputEdit, Language, Point, QueryCursor};
 use tree_sitter::{Query, StreamingIterator};
 use tree_sitter_highlight::HighlightConfiguration;
 use unicode_width::UnicodeWidthChar;
-
+pub mod ai;
 mod completion;
 mod format;
 pub mod theme;
@@ -1035,6 +1035,7 @@ pub struct Qwx {
     player_loader: Option<PlayerLoader>,
     player_error: Option<String>,
     pub is_portrait: bool,
+    ai_task: Option<ai::AiTask>,
 }
 
 impl AsMut<Qwx> for Qwx {
@@ -1538,6 +1539,132 @@ impl<W: Write> QwxRenderer<W> for Qwx {
 }
 
 impl Qwx {
+    fn trigger_ai(&mut self, raw_cmd: &str) {
+        let cmd = raw_cmd.trim();
+        if cmd.is_empty() {
+            self.status_message =
+                Some("Usage : @ai <question | man | council | teach | status | nap>".to_string());
+            return;
+        }
+
+        // Récupère la sélection courante (ou les 60 premières lignes du fichier actif)
+        let context_code = if let Some((start, end)) = self.editor.selection {
+            let mut buf = String::new();
+            for line_idx in start..=end.min(self.editor.rope.len_lines().saturating_sub(1)) {
+                buf.push_str(&self.editor.safe_line(line_idx).to_string());
+            }
+            Some(buf)
+        } else if self.editor.rope.len_bytes() > 0 {
+            let max_lines = self.editor.rope.len_lines().min(60);
+            let mut buf = String::new();
+            for line_idx in 0..max_lines {
+                buf.push_str(&self.editor.safe_line(line_idx).to_string());
+            }
+            Some(buf)
+        } else {
+            None
+        };
+
+        let file_name = self.views.get(self.focus as usize).and_then(|v| {
+            self.nodes
+                .iter()
+                .find(|n| n.id == v.active_node_id && n.is_file)
+                .map(|n| n.name.clone())
+        });
+
+        match ai::start(ai::AiRequest {
+            command: cmd.to_string(),
+            file_name,
+            context_code,
+        }) {
+            Ok(task) => {
+                self.ai_task = Some(task);
+                self.status_message = Some("Kōgnitara réfléchit...".to_string());
+            }
+            Err(err) => {
+                self.status_message = Some(err);
+            }
+        }
+    }
+
+    fn poll_ai<W: Write>(&mut self, w: &mut W) {
+        let Some(task) = &self.ai_task else { return };
+        match task.receiver.try_recv() {
+            Ok(Ok(resp)) => {
+                self.ai_task = None;
+                self.status_message = Some(resp.status_hint);
+
+                // 1. Créer ou mettre à jour un Node virtuel dédié à Kōgnitara
+                let lines: Vec<String> = resp.content.lines().map(str::to_owned).collect();
+                let colored_lines: Vec<Vec<(String, Color)>> = lines
+                    .iter()
+                    .map(|l| {
+                        let color = if l.starts_with('#') {
+                            theme::KEYWORDS
+                        } else if l.starts_with('>') {
+                            theme::COMMENTS
+                        } else if l.starts_with('-') {
+                            theme::TYPES
+                        } else {
+                            theme::FG_DEFAULT
+                        };
+                        vec![(l.clone(), color)]
+                    })
+                    .collect();
+
+                let node_id = if let Some(existing) = self
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.name.starts_with("Kōgnitara"))
+                {
+                    existing.name = resp.title;
+                    existing.content = lines;
+                    existing.colored_lines = colored_lines;
+                    existing.text = Some(Rope::from_str(&resp.content));
+                    existing.id
+                } else {
+                    let new_id = self.nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+                    self.nodes.push(Node {
+                        id: new_id,
+                        name: resp.title,
+                        ext: "md".to_string(),
+                        content: lines,
+                        colored_lines,
+                        is_file: true,
+                        text: Some(Rope::from_str(&resp.content)),
+                        ..Node::default()
+                    });
+                    new_id
+                };
+
+                // 2. Basculer automatiquement sur la Facet Back pour que la réponse soit visible !
+                if self.current_facet == Facet::Front {
+                    self.toggle_facet(w);
+                }
+                let active_idx = self.focus as usize;
+                let pane = self.panes[active_idx];
+                self.spatial_map
+                    .insert((active_idx, pane.workspace, pane.view), node_id);
+                if active_idx < self.views.len() {
+                    self.views[active_idx].active_node_id = node_id;
+                }
+                self.panes[active_idx].cursor = 0;
+                self.panes[active_idx].cursor_line = 0;
+                self.panes[active_idx].cursor_col = 0;
+                self.load_active_pane_file();
+            }
+            Ok(Err(err)) => {
+                self.ai_task = None;
+                self.status_message = Some(format!("Kōgnitara : {err}"));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.ai_task = None;
+                self.status_message = Some("Kōgnitara s'est arrêté.".to_string());
+            }
+        }
+    }
+
     fn draw_status_bar<W: Write>(&self, w: &mut W) -> io::Result<()> {
         if self.width == 0 || self.height == 0 {
             return Ok(());
@@ -1660,15 +1787,15 @@ impl Qwx {
             clipped(text, max_width).1.saturating_add(prefix.len() + 1)
         });
         let show_clock = input.is_none()
-            && width >= label_width.saturating_add(7)
-            && (query.is_some() || width >= full_detail_width.saturating_add(6))
+            && width >= label_width.saturating_add(11)
+            && (query.is_some() || width >= full_detail_width.saturating_add(10))
             && (!essential_right
                 || width
                     >= label_width
                         .saturating_add(right_full_width)
-                        .saturating_add(8)
+                        .saturating_add(11)
                         .saturating_add(input_room));
-        let content_width = width.saturating_sub(if show_clock { 6 } else { 0 });
+        let content_width = width.saturating_sub(if show_clock { 10 } else { 0 });
         let (_, full_left_width) = clipped(&left_full, content_width);
         let right_width_limit = if !error && self.mode == Mode::Menu {
             content_width.saturating_sub(label_width.saturating_add(input_room).saturating_add(1))
@@ -1727,9 +1854,9 @@ impl Qwx {
                 b: 36
             }),
             SetForegroundColor(Color::Rgb {
-                r: 238,
-                g: 238,
-                b: 238
+                r: 153,
+                g: 193,
+                b: 241
             }),
             Clear(ClearType::CurrentLine),
             Print(left)
@@ -1753,13 +1880,13 @@ impl Qwx {
         if show_clock {
             queue!(
                 w,
-                MoveTo(self.width - 5, self.height - 1),
+                MoveTo(self.width - 10, self.height - 1),
                 SetForegroundColor(Color::Rgb {
                     r: 153,
                     g: 193,
                     b: 241
                 }),
-                Print(chrono::Local::now().format("%H:%M"))
+                Print(format!(" {}", chrono::Local::now().format("%H:%M:%S")))
             )?;
         }
         queue!(w, ResetColor)
@@ -1771,7 +1898,7 @@ impl Qwx {
             if poll(std::time::Duration::from_secs(1))? {
                 return read();
             }
-            let now = chrono::Local::now().format("%H:%M").to_string();
+            let now = chrono::Local::now().format("%H:%M:%S").to_string();
             if displayed.as_ref() != Some(&now) {
                 queue!(w, SavePosition)?;
                 self.draw_status_bar(w)?;
@@ -2057,6 +2184,8 @@ impl Qwx {
         self.reset(w).expect("failed to reset");
 
         loop {
+            self.poll_ai(w);
+
             self.draw_normal(w).expect("failed to draw");
             let e = match self
                 .read_event_with_clock(w)
@@ -2073,6 +2202,11 @@ impl Qwx {
                 }
                 _ => continue,
             };
+            if e.code == KeyCode::Char('@') && !self.keymap.contains_key(&(e.modifiers, e.code)) {
+                self.mode = Mode::Menu;
+                self.menu_input = "@ai ".to_string();
+                break;
+            }
 
             if e.modifiers == KeyModifiers::NONE
                 && !self.keymap.contains_key(&(e.modifiers, e.code))
@@ -2395,6 +2529,17 @@ impl Qwx {
                     (KeyModifiers::NONE, KeyCode::Enter) => {
                         if self.handle_quit_command() {
                             break;
+                        } else if let Some(ai_query) = self
+                            .menu_input
+                            .trim()
+                            .strip_prefix("@ai")
+                            .or_else(|| self.menu_input.trim().strip_prefix(":@ai"))
+                            .map(str::to_owned)
+                        {
+                            self.trigger_ai(&ai_query);
+                            self.mode = Mode::Normal;
+                            self.menu_input.clear();
+                            break;
                         } else if let Some(cmd) = self
                             .menu_input
                             .strip_prefix(":!")
@@ -2497,11 +2642,10 @@ impl Qwx {
                     (KeyModifiers::NONE, KeyCode::Backspace) => {
                         self.menu_input.pop();
                     }
-                    (m, KeyCode::Char(c)) if m.is_empty() || m == KeyModifiers::SHIFT => {
-                        if c != ':' || self.menu_input != ":" {
+                    (m, KeyCode::Char(c)) if (m.is_empty() || m == KeyModifiers::SHIFT)
+                        && (c != ':' || self.menu_input != ":") => {
                             self.menu_input.push(c);
                         }
-                    }
                     _ => {}
                 },
                 Event::Paste(x) => {
@@ -3962,6 +4106,7 @@ impl Qwx {
                 player_error: None,
                 engine: StorageEngine::new(1024, &MOCK_DEVICE),
                 is_portrait: width < height.saturating_mul(2),
+                ai_task: None,
             };
         }
         let mut nodes: Vec<Node> = Vec::new();
@@ -4083,6 +4228,7 @@ impl Qwx {
             current_dir: dir_path.into(),
             engine: StorageEngine::new(1024, &MOCK_DEVICE),
             is_portrait: width < height.saturating_mul(2),
+            ai_task: None,
         };
         q.load_active_pane_file();
         q
@@ -4217,6 +4363,20 @@ fn detect_language(
         );
     }
     match extension {
+        #[cfg(feature = "tree-sitter-ruby")]
+        "Gemfile" | "Rakefile" | "Guardfile" | "Capfile" => create_config(
+            "ruby",
+            Language::from(tree_sitter_ruby::LANGUAGE),
+            tree_sitter_ruby::HIGHLIGHTS_QUERY,
+            theme_keys,
+        ),
+        #[cfg(feature = "tree-sitter-embedded-template")]
+        "erb" => create_config(
+            "erb",
+            Language::from(tree_sitter_embedded_template::LANGUAGE),
+            tree_sitter_embedded_template::HIGHLIGHTS_QUERY,
+            theme_keys,
+        ),
         #[cfg(feature = "tree-sitter-ada")]
         "ada" | "adb" => create_config(
             "ada",
@@ -4312,7 +4472,7 @@ fn detect_language(
         "toml" => create_config(
             "toml",
             Language::from(tree_sitter_toml_ng::LANGUAGE),
-            "",
+            include_str!("queries/toml.scm"),
             theme_keys,
         ),
         #[cfg(feature = "tree-sitter-c-sharp")]
@@ -5097,50 +5257,6 @@ impl Ji {
             ));
         }
         let rope = Rope::from_str(text);
-
-        let theme_keys = vec![
-            "keyword",
-            "keyword.function",
-            "keyword.return",
-            "keyword.operator",
-            "keyword.control",
-            "function",
-            "function.macro",
-            "function.method",
-            "method",
-            "string",
-            "string_literal",
-            "character",
-            "string.escape",
-            "number",
-            "integer",
-            "float",
-            "boolean",
-            "comment",
-            "line_comment",
-            "block_comment",
-            "type",
-            "primitive_type",
-            "type.builtin",
-            "type.deprecated",
-            "operator",
-            "punctuation.bracket",
-            "punctuation.delimiter",
-            "variable",
-            "variable.parameter",
-            "variable.builtin",
-            "property",
-            "attribute",
-            "label",
-            "constant",
-            "constant.builtin",
-            "constant.character.escape",
-            "namespace",
-            "keyword.directive",
-            "constant.language",
-            "punctuation.special",
-        ];
-
         let filename = path_ref
             .file_name()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
@@ -5169,7 +5285,7 @@ impl Ji {
             saved_hash: Some(blake3::hash(&bytes)),
         };
 
-        if let Some(config) = detect_language(ext, filename, &theme_keys) {
+        if let Some(config) = detect_language(ext, filename, theme::THEME_KEYS) {
             ji.query = Query::new(&config.ts_config.language, config.query_string).ok();
             let _ = ji.parser.set_language(&config.ts_config.language);
             ji.lang_config = Some(config);
@@ -5617,6 +5733,7 @@ mod tests {
             player_loader: None,
             player_error: None,
             is_portrait: false,
+            ai_task: None,
         }
     }
 

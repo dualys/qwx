@@ -103,9 +103,21 @@ jinshu = "0.1.0"
 blake3 = { version = "1.8.7", default-features = false }
 bincode = { version = "1", default-features = false }
 tempfile = "3"
+true = { version = "0.1.0", optional = true }
+tree-sitter-embedded-template = { version = "0.25.0", optional = true }
+klm = "0.2.0"
 
 [features]
 default = [
+    # Stack Rails / Web
+    "tree-sitter-embedded-template",
+    "tree-sitter-ruby",
+    "tree-sitter-typescript",
+    "tree-sitter-javascript",
+    "tree-sitter-scss",
+    "tree-sitter-css",
+    "tree-sitter-html",
+    "tree-sitter-sequel",
     # Langages système & bas niveau
     "tree-sitter-rust",
     "tree-sitter-c",
@@ -188,3 +200,5 @@ tree-sitter-lua = ["dep:tree-sitter-lua"]
 tree-sitter-scss = ["dep:tree-sitter-scss", "dep:tree-sitter-css"]
 tree-sitter-sequel = ["dep:tree-sitter-sequel"]
 tree-sitter-toml-ng = ["dep:tree-sitter-toml-ng"]
+true = ["dep:true"]
+tree-sitter-embedded-template = ["dep:tree-sitter-embedded-template"]
