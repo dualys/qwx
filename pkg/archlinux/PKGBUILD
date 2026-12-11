@@ -1,6 +1,6 @@
 # Maintainer: Hackia <hackia@hackia.org>
 pkgname=qwx-git
-pkgver=0.1.0.r133.7259f4d
+pkgver=0.1.0.r134.be57382
 pkgrel=1
 pkgdesc="Quaternary Walk Extended"
 arch=('x86_64')

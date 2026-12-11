@@ -132,86 +132,35 @@ fn clone_and_open(sub: &ArgMatches, c: &QwxConfig) -> io::Result<()> {
     set_current_dir(p.as_path())?;
     Qwx::new(p.as_path(), Mode::Normal, c).as_mut().run(w)
 }
-
 fn main() -> io::Result<()> {
-    let path = dirs::config_dir().expect("no config dir");
-    let conf_dir = path.join("qwx");
-    let config_file = conf_dir.join("config.toml");
     let mut app = cli();
     let w = &mut io::stdout();
     let matches = app.clone().get_matches();
-    if config_file.exists() {
-        let config_content =
-            std::fs::read_to_string(&config_file).expect("failed to read config file");
-        let c: QwxConfig = toml::from_str(&config_content).unwrap();
 
-        match matches.subcommand() {
-            Some(("open", sub)) => {
-                let p = sub.get_one::<PathBuf>("path").expect("path is required");
-                Qwx::new(p.canonicalize()?.as_path(), Mode::Normal, &c)
-                    .as_mut()
-                    .run(w)
-            }
-            Some(("gen", sub)) => {
-                let shell = sub.get_one::<String>("shell").expect("shell is required");
-                let shell = match shell.as_str() {
-                    "bash" => Shell::Bash,
-                    "zsh" => Shell::Zsh,
-                    "fish" => Shell::Fish,
-                    "powershell" => Shell::PowerShell,
-                    "elvish" => Shell::Elvish,
-                    _ => unreachable!(),
-                };
-                generate(shell, &mut app, "qwx", w);
-                Ok(())
-            }
-            Some(("clone", sub)) => clone_and_open(sub, &c),
-            None => {
-                if let Some(p) = matches.get_one::<PathBuf>("path") {
-                    Qwx::new(p.canonicalize()?.as_path(), Mode::Normal, &c)
-                        .as_mut()
-                        .run(w)
-                } else {
-                    Qwx::new(current_dir()?.as_path(), Mode::Normal, &c)
-                        .as_mut()
-                        .run(w)
-                }
-            }
-            Some(("config", sub)) => match sub.subcommand() {
-                Some(("edit", _)) => {
-                    if Confirm::new("Changes qwx keybindings ?")
-                        .with_default(false)
-                        .prompt()
-                        .unwrap_or_default()
-                    {
-                        let config =
-                            read_to_string(config_file.as_path()).expect("failed to read config");
-                        let new_content = inquire::Editor::new("Configuration of qwx")
-                            .with_predefined_text(&config)
-                            .prompt();
-                        if let Ok(x) = new_content {
-                            let mut f = File::create(config_file.as_path())
-                                .expect("failed to empty config file");
-                            f.write_all(x.as_bytes())
-                                .expect("faield to write new config");
-                            f.sync_all().expect("failed to sync data");
-                        }
-                        Ok(())
-                    } else {
-                        Ok(())
-                    }
-                }
-                _ => Ok(()),
-            },
-            _ => {
-                app.clone().print_help()?;
-                Ok(())
-            }
-        }
-    } else {
-        println!("Generating config at : {}", config_file.display());
+    // 1. Traiter `gen` immédiatement, sans toucher au dossier de config
+    if let Some(("gen", sub)) = matches.subcommand() {
+        let shell = sub.get_one::<String>("shell").expect("shell is required");
+        let shell = match shell.as_str() {
+            "bash" => Shell::Bash,
+            "zsh" => Shell::Zsh,
+            "fish" => Shell::Fish,
+            "powershell" => Shell::PowerShell,
+            "elvish" => Shell::Elvish,
+            _ => unreachable!(),
+        };
+        generate(shell, &mut app, "qwx", w);
+        return Ok(());
+    }
+
+    // 2. Créer la config si elle n'existe pas (sur stderr), puis continuer !
+    let path = dirs::config_dir().expect("no config dir");
+    let conf_dir = path.join("qwx");
+    let config_file = conf_dir.join("config.toml");
+
+    if !config_file.exists() {
+        eprintln!("Generating config at : {}", config_file.display());
         create_dir_all(conf_dir.as_path()).expect("failed to create qwx dir");
-        println!(
+        eprintln!(
             "Config directory created successfully at : {}",
             conf_dir.display()
         );
@@ -220,7 +169,59 @@ fn main() -> io::Result<()> {
         let mut c = File::create_new(config_file.as_path()).expect("failed to create config file");
         c.write_all(content.as_bytes()).expect("failed to write");
         c.sync_all().expect("failed to sync_all");
-        println!("Config file generated successfully");
-        Ok(())
+        eprintln!("Config file generated successfully");
+    }
+
+    // 3. Charger la config (maintenant garantie d'exister) et lancer la commande
+    let config_content = std::fs::read_to_string(&config_file).expect("failed to read config file");
+    let c: QwxConfig = toml::from_str(&config_content).unwrap();
+
+    match matches.subcommand() {
+        Some(("open", sub)) => {
+            let p = sub.get_one::<PathBuf>("path").expect("path is required");
+            Qwx::new(p.canonicalize()?.as_path(), Mode::Normal, &c)
+                .as_mut()
+                .run(w)
+        }
+        Some(("clone", sub)) => clone_and_open(sub, &c),
+        None => {
+            if let Some(p) = matches.get_one::<PathBuf>("path") {
+                Qwx::new(p.canonicalize()?.as_path(), Mode::Normal, &c)
+                    .as_mut()
+                    .run(w)
+            } else {
+                Qwx::new(current_dir()?.as_path(), Mode::Normal, &c)
+                    .as_mut()
+                    .run(w)
+            }
+        }
+        Some(("config", sub)) => match sub.subcommand() {
+            Some(("edit", _)) => {
+                if Confirm::new("Changes qwx keybindings ?")
+                    .with_default(false)
+                    .prompt()
+                    .unwrap_or_default()
+                {
+                    let config =
+                        read_to_string(config_file.as_path()).expect("failed to read config");
+                    let new_content = inquire::Editor::new("Configuration of qwx")
+                        .with_predefined_text(&config)
+                        .prompt();
+                    if let Ok(x) = new_content {
+                        let mut f = File::create(config_file.as_path())
+                            .expect("failed to empty config file");
+                        f.write_all(x.as_bytes())
+                            .expect("failed to write new config");
+                        f.sync_all().expect("failed to sync data");
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        },
+        _ => {
+            app.clone().print_help()?;
+            Ok(())
+        }
     }
 }
