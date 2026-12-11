@@ -1,0 +1,53 @@
+# Maintainer: Hackia <hackia@hackia.org>
+pkgname=qwx-git
+pkgver=0.1.0.r133.7259f4d
+pkgrel=1
+pkgdesc="Quaternary Walk Extended"
+arch=('x86_64')
+url="https://github.com/dualys/qwx"
+license=('AGPL-3.0-or-later')
+depends=('openssl' 'libgit2' 'libssh2' 'alsa-lib' 'gcc-libs')
+makedepends=('cargo' 'git' 'clang' 'pkgconf')
+options=('!lto')
+provides=('qwx')
+conflicts=('qwx')
+source=("git+https://github.com/dualys/qwx")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/qwx"
+  printf "0.1.0.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$srcdir/qwx"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$srcdir/qwx"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  
+  cargo build --frozen --release --no-default-features \
+    -F tree-sitter-nix -F tree-sitter-asm -F tree-sitter-c -F tree-sitter-lua \
+    -F tree-sitter-cpp -F tree-sitter-d -F tree-sitter-rust -F tree-sitter-bash \
+    -F tree-sitter-python -F tree-sitter-cmake -F tree-sitter-make -F tree-sitter-kconfig \
+    -F tree-sitter-ini -F tree-sitter-json -F tree-sitter-fish -F tree-sitter-ruby \
+    -F tree-sitter-css -F tree-sitter-scss -F tree-sitter-javascript -F tree-sitter-typescript \
+    -F tree-sitter-sequel -F tree-sitter-toml-ng
+
+   target/release/qwx gen fish > qwx.fish
+}
+
+package() {
+  cd "$srcdir/qwx"
+  
+  # Installation du binaire
+  install -Dm755 "target/release/qwx" "$pkgdir/usr/bin/qwx"
+  
+  # Installation de l'autocomplétion Fish (chemin standard Arch Linux)
+  install -Dm644 "qwx.fish" "$pkgdir/usr/share/fish/vendor_completions.d/qwx.fish"
+}
+

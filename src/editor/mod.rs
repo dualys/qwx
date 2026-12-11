@@ -2642,10 +2642,12 @@ impl Qwx {
                     (KeyModifiers::NONE, KeyCode::Backspace) => {
                         self.menu_input.pop();
                     }
-                    (m, KeyCode::Char(c)) if (m.is_empty() || m == KeyModifiers::SHIFT)
-                        && (c != ':' || self.menu_input != ":") => {
-                            self.menu_input.push(c);
-                        }
+                    (m, KeyCode::Char(c))
+                        if (m.is_empty() || m == KeyModifiers::SHIFT)
+                            && (c != ':' || self.menu_input != ":") =>
+                    {
+                        self.menu_input.push(c);
+                    }
                     _ => {}
                 },
                 Event::Paste(x) => {

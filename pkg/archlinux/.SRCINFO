@@ -1,0 +1,23 @@
+pkgbase = qwx-git
+	pkgdesc = Quaternary Walk Extended
+	pkgver = 0.1.0.r133.7259f4d
+	pkgrel = 1
+	url = https://github.com/dualys/qwx
+	arch = x86_64
+	license = AGPL-3.0-or-later
+	makedepends = cargo
+	makedepends = git
+	makedepends = clang
+	makedepends = pkgconf
+	depends = openssl
+	depends = libgit2
+	depends = libssh2
+	depends = alsa-lib
+	depends = gcc-libs
+	provides = qwx
+	conflicts = qwx
+	options = !lto
+	source = git+https://github.com/dualys/qwx
+	sha256sums = SKIP
+
+pkgname = qwx-git

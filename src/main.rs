@@ -162,7 +162,7 @@ fn main() -> io::Result<()> {
                     "elvish" => Shell::Elvish,
                     _ => unreachable!(),
                 };
-                generate(shell, &mut app, env!("CARGO_BIN_NAME"), w);
+                generate(shell, &mut app, "qwx", w);
                 Ok(())
             }
             Some(("clone", sub)) => clone_and_open(sub, &c),
@@ -216,10 +216,10 @@ fn main() -> io::Result<()> {
             conf_dir.display()
         );
         let config = QwxConfig::default();
-        let content = toml::to_string(&config).expect("msg");
-        let mut c = File::create_new(config_file.as_path()).expect("msg");
-        c.write_all(content.as_bytes()).expect("faield to write");
-        c.sync_all().expect("faield to sync_all");
+        let content = toml::to_string(&config).expect("failed to serialize config");
+        let mut c = File::create_new(config_file.as_path()).expect("failed to create config file");
+        c.write_all(content.as_bytes()).expect("failed to write");
+        c.sync_all().expect("failed to sync_all");
         println!("Config file generated successfully");
         Ok(())
     }
